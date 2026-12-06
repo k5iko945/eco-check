@@ -37,7 +37,7 @@
             <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                 <div class="bg-white p-3 rounded-lg shadow text-center">
                     <div class="text-2xl font-bold text-green-600" id="totalProducts">0</div>
-                    <div class="text-xs text-gray-500">Products Rated</div>
+                    <div class="text-xs text-gray-500">Assessments Saved</div>
                 </div>
                 <div class="bg-white p-3 rounded-lg shadow text-center">
                     <div class="text-2xl font-bold text-green-600" id="avgGrade">-</div>
@@ -73,35 +73,28 @@
                         <option value="D">D (Poor)</option>
                         <option value="F">F (Greenwashed)</option>
                     </select>
+                    <select id="sortOrder" class="p-2 border border-gray-300 rounded" aria-label="Sort assessments">
+                        <option value="newest">Newest first</option>
+                        <option value="oldest">Oldest first</option>
+                        <option value="grade">Grade</option>
+                    </select>
                 </div>
             </div>
 
-            <!-- Suggest a Product -->
-            <div class="mb-6">
-                <button id="suggestBtn" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 transition">
-                    <i class="fas fa-plus-circle mr-2"></i> Suggest a Product
-                </button>
-                <div id="suggestionForm" class="hidden mt-4 p-4 bg-white rounded-lg shadow border">
-                    <h3 class="font-bold text-lg mb-2">Suggest a product to review</h3>
-                    <input type="text" id="suggestName" placeholder="Product name" class="w-full p-2 border rounded mb-2">
-                    <input type="text" id="suggestBrand" placeholder="Brand" class="w-full p-2 border rounded mb-2">
-                    <select id="suggestCategory" class="w-full p-2 border rounded mb-2">
-                        <option value="Cleaning">Cleaning</option>
-                        <option value="Snacks">Snacks</option>
-                        <option value="Clothing">Clothing</option>
-                        <option value="Personal Care">Personal Care</option>
-                    </select>
-                    <textarea id="suggestReason" placeholder="Why should we look into this product?" class="w-full p-2 border rounded mb-2" rows="2"></textarea>
-                    <div class="flex gap-2">
-                        <button id="submitSuggestion" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">Submit</button>
-                        <button id="cancelSuggestion" class="bg-gray-300 px-4 py-2 rounded hover:bg-gray-400">Cancel</button>
-                    </div>
-                </div>
-                <div id="pendingSuggestions" class="mt-4"></div>
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <p id="databaseNotice" class="text-sm" role="status" aria-live="polite"></p>
+                <button id="exportAssessments" class="bg-gray-200 px-3 py-2 rounded hover:bg-gray-300">Export my data</button>
             </div>
 
             <!-- Results Grid -->
             <div id="results" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+            <p id="emptyState" class="hidden bg-white rounded-lg p-6 text-center text-gray-600">No saved assessments yet. Use the Greenwashing Checker to assess a product and save your result in this browser.</p>
+            <p id="noMatches" class="hidden bg-white rounded-lg p-6 text-center text-gray-600">No assessments match these filters.</p>
+            <div class="mt-4 flex items-center justify-center gap-4">
+                <button id="previousPage" class="bg-gray-200 px-4 py-2 rounded disabled:cursor-not-allowed">Previous</button>
+                <span id="pageStatus" aria-live="polite"></span>
+                <button id="nextPage" class="bg-gray-200 px-4 py-2 rounded disabled:cursor-not-allowed">Next</button>
+            </div>
         </div>
 
         <!-- Tab 2: Greenwashing Checker -->
@@ -111,6 +104,20 @@
                     <div class="mb-4">
                         <label class="block text-gray-700 font-semibold mb-2" for="checkerProductName">Product Name (optional)</label>
                         <input type="text" id="checkerProductName" placeholder="e.g., 'EcoClean Spray'" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-gray-700 font-semibold mb-2" for="checkerBrand">Brand (optional)</label>
+                        <input type="text" id="checkerBrand" placeholder="Brand name" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-gray-700 font-semibold mb-2" for="checkerCategory">Category</label>
+                        <select id="checkerCategory" class="w-full p-3 border border-gray-300 rounded-lg">
+                            <option value="Cleaning">Cleaning</option>
+                            <option value="Snacks">Food &amp; beverages</option>
+                            <option value="Clothing">Clothing</option>
+                            <option value="Personal Care">Personal care</option>
+                            <option value="Other">Other</option>
+                        </select>
                     </div>
 
                     <!-- Question 1 -->
@@ -181,6 +188,7 @@
                         <button id="newCheck" class="mt-6 text-green-600 hover:text-green-800 font-medium">
                             <i class="fas fa-arrow-left mr-1"></i> Check another product
                         </button>
+                        <button id="saveAssessment" class="mt-6 ml-4 bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-4 rounded-lg">Save to this browser's database</button>
                     </div>
                 </div>
             </div>
@@ -201,20 +209,26 @@
                 </ul>
                 <h3 class="font-bold text-lg mb-2">How to use EcoCheck:</h3>
                 <ul class="list-disc ml-6 space-y-1">
-                    <li><strong>Product Database</strong> – Browse pre‑rated products. Vote on grades and suggest new ones.</li>
+                    <li><strong>Product Database</strong> – Browse assessments people have explicitly saved on this browser.</li>
                     <li><strong>Greenwashing Checker</strong> – Answer five quick questions about any product to get a risk grade and tailored advice.</li>
                 </ul>
-                <p class="mt-6 text-sm text-gray-500">Data in the database is curated from public sources. User votes and suggestions are stored locally in your browser.</p>
+                <p class="mt-6 text-sm text-gray-500">EcoCheck applies a transparent checklist score to the answers you provide. It does not independently verify product claims. Saved assessments stay in this browser; this static site has no shared server database, accounts, or cross-user notifications.</p>
             </div>
         </div>
 
         <!-- Footer -->
         <footer class="text-center text-gray-500 text-sm mt-8 border-t pt-4">
-            Last updated: <span id="globalLastUpdated">2025-02-20</span>
+            EcoCheck grades are checklist-based estimates, not independent product verification.
         </footer>
     </div>
 
-    <script>
+    <script src="script.js"></script>
+    <!--
+        Legacy demo implementation retained below while its inline logic is retired.
+        The active app is script.js; the demo catalog is not loaded by this page.
+    -->
+    <template id="retiredDemo">
+        <script>
         (function() {
             // ---------- TAB SWITCHING ----------
             const tab1 = document.getElementById('tab1');
@@ -564,6 +578,7 @@
                 checkerResult.classList.add('hidden');
             });
         })();
-    </script>
+        </script>
+    </template>
 </body>
 </html>

@@ -1,228 +1,248 @@
-// ======================== GLOBALS ========================
-let allProducts = products; // from data.js
-let userVotes = JSON.parse(localStorage.getItem('ecoCheck_votes')) || {}; // { "productName": { agree: X, disagree: Y } }
-let pendingSuggestions = JSON.parse(localStorage.getItem('ecoCheck_suggestions')) || [];
+const STORAGE_KEY = 'ecoCheck_assessments';
+const PAGE_SIZE = 8;
+const weights = {
+    q1: { yes: 2, no: 0 },
+    q2: { yes: 2, no: 0 },
+    q3: { yes: -2, no: 1 },
+    q4: { yes: 1, no: -1 },
+    q5: { good: 2, mixed: 0, bad: -2 }
+};
+const gradeMap = [
+    { max: -3, grade: 'F', description: 'Very high greenwashing risk – likely misleading.' },
+    { max: -1, grade: 'D', description: 'High greenwashing risk – several red flags.' },
+    { max: 2, grade: 'C', description: 'Moderate risk – some good points, but concerns remain.' },
+    { max: 4, grade: 'B', description: 'Low risk – fairly transparent and responsible.' },
+    { max: 8, grade: 'A', description: 'Very low risk – strong signs of transparency and responsibility.' }
+];
+const advice = {
+    A: 'Look for third-party certifications and transparent evidence to confirm these answers.',
+    B: 'Check the packaging and ingredient disclosures for areas that could improve.',
+    C: 'Some signals are mixed. Verify specific claims and look for independent evidence.',
+    D: 'Several red flags are present. Verify claims independently before trusting them.',
+    F: 'The answers indicate a high risk. Seek independent evidence and consider alternatives.'
+};
+const gradeColors = {
+    A: 'bg-green-100 text-green-800',
+    B: 'bg-green-50 text-green-600',
+    C: 'bg-yellow-100 text-yellow-800',
+    D: 'bg-orange-100 text-orange-800',
+    F: 'bg-red-100 text-red-800'
+};
 
-// ======================== DOM ELEMENTS ========================
-const searchInput = document.getElementById('search');
-const categoryFilter = document.getElementById('categoryFilter');
-const gradeFilter = document.getElementById('gradeFilter');
-const resultsDiv = document.getElementById('results');
-const totalSpan = document.getElementById('totalProducts');
-const avgGradeSpan = document.getElementById('avgGrade');
-const countASpan = document.getElementById('countA');
-const countFSpan = document.getElementById('countF');
-const toggleExplainBtn = document.getElementById('toggleExplain');
-const explainerContent = document.getElementById('explainerContent');
-const toggleText = document.getElementById('toggleText');
-const suggestBtn = document.getElementById('suggestBtn');
-const suggestionForm = document.getElementById('suggestionForm');
-const submitSuggestion = document.getElementById('submitSuggestion');
-const cancelSuggestion = document.getElementById('cancelSuggestion');
-const pendingDiv = document.getElementById('pendingSuggestions');
+const $ = id => document.getElementById(id);
+const searchInput = $('search');
+const results = $('results');
+const notice = $('databaseNotice');
+const pageStatus = $('pageStatus');
+let currentPage = 1;
+let assessments = loadAssessments();
+let latestAssessment = null;
 
-// ======================== UTILITIES ========================
-function updateStats(filteredProducts) {
-    totalSpan.textContent = allProducts.length;
-    const grades = allProducts.map(p => p.grade);
-    const avg = grades.reduce((acc, g) => acc + (g.charCodeAt(0) - 65), 0) / grades.length; // A=0, B=1, etc.
-    const avgLetter = String.fromCharCode(65 + Math.round(avg));
-    avgGradeSpan.textContent = avgLetter;
-    countASpan.textContent = grades.filter(g => g === 'A').length;
-    countFSpan.textContent = grades.filter(g => g === 'F').length;
-}
-
-// Grade color mapping
-function getGradeColor(grade) {
-    switch(grade) {
-        case 'A': return 'bg-green-100 text-green-800';
-        case 'B': return 'bg-green-50 text-green-600';
-        case 'C': return 'bg-yellow-100 text-yellow-800';
-        case 'D': return 'bg-orange-100 text-orange-800';
-        case 'F': return 'bg-red-100 text-red-800';
-        default: return 'bg-gray-100 text-gray-800';
+function loadAssessments() {
+    try {
+        const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        return Array.isArray(stored) ? stored : [];
+    } catch (error) {
+        console.error('Could not read saved EcoCheck assessments.', error);
+        showNotice('Saved assessments could not be read from this browser.', true);
+        return [];
     }
 }
 
-// Render product cards
-function renderProducts(productArray) {
-    resultsDiv.innerHTML = '';
-    if (productArray.length === 0) {
-        resultsDiv.innerHTML = '<p class="col-span-full text-center text-gray-500">No products match your filters.</p>';
-        return;
-    }
-    productArray.forEach(p => {
-        const card = document.createElement('div');
-        card.className = 'bg-white rounded-lg shadow-md p-4 hover:shadow-lg transition card';
+function showNotice(message, isError = false) {
+    notice.textContent = message;
+    notice.classList.toggle('text-red-700', isError);
+    notice.classList.toggle('text-green-700', !isError);
+    notice.classList.remove('hidden');
+}
 
-        const gradeColor = getGradeColor(p.grade);
-        const voteKey = p.name.replace(/\s+/g, '_');
-        const votes = userVotes[voteKey] || { agree: 0, disagree: 0 };
+function scoreAnswers(answers) {
+    const score = Object.entries(weights).reduce((total, [question, values]) => {
+        return total + values[answers[question]];
+    }, 0);
+    const result = gradeMap.find(level => score <= level.max);
+    return { score, grade: result.grade, description: result.description };
+}
 
-        // Build evidence links
-        const evidenceLinks = p.evidence.map(e => `<a href="${e.url}" target="_blank" class="text-blue-500 underline text-xs">${e.name}</a>`).join(' · ');
+function updateStats() {
+    const grades = assessments.map(item => item.grade);
+    $('totalProducts').textContent = assessments.length;
+    $('countA').textContent = grades.filter(grade => grade === 'A').length;
+    $('countF').textContent = grades.filter(grade => grade === 'F').length;
+    const average = grades.length
+        ? String.fromCharCode(65 + Math.round(grades.reduce((sum, grade) => sum + grade.charCodeAt(0) - 65, 0) / grades.length))
+        : '-';
+    $('avgGrade').textContent = average;
+}
 
-        // Check for vague terms in name/reason (simple red flag)
-        const vagueTerms = ['natural', 'eco', 'green', 'friendly'];
-        let hasVagueFlag = false;
-        const lowerName = p.name.toLowerCase();
-        const lowerReason = p.reason.toLowerCase();
-        vagueTerms.forEach(term => {
-            if (lowerName.includes(term) || lowerReason.includes(term)) hasVagueFlag = true;
+function filteredAssessments() {
+    const term = searchInput.value.trim().toLocaleLowerCase();
+    const category = $('categoryFilter').value;
+    const grade = $('gradeFilter').value;
+    const sort = $('sortOrder').value;
+    return assessments
+        .filter(item => (!term || `${item.name} ${item.brand}`.toLocaleLowerCase().includes(term))
+            && (!category || item.category === category)
+            && (!grade || item.grade === grade))
+        .sort((a, b) => sort === 'oldest'
+            ? a.createdAt.localeCompare(b.createdAt)
+            : sort === 'grade'
+                ? a.grade.localeCompare(b.grade) || a.name.localeCompare(b.name)
+                : b.createdAt.localeCompare(a.createdAt));
+}
+
+function renderAssessments() {
+    const matches = filteredAssessments();
+    const pageCount = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+    currentPage = Math.min(currentPage, pageCount);
+    const pageItems = matches.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+    results.replaceChildren();
+    $('emptyState').classList.toggle('hidden', assessments.length !== 0 || matches.length !== 0);
+    $('noMatches').classList.toggle('hidden', assessments.length === 0 || matches.length !== 0);
+
+    pageItems.forEach(item => {
+        const card = document.createElement('article');
+        card.className = 'bg-white rounded-lg shadow-md p-4 card';
+        const header = document.createElement('div');
+        header.className = 'flex justify-between items-start gap-3';
+        const info = document.createElement('div');
+        const name = document.createElement('h3');
+        name.className = 'font-bold text-lg';
+        name.textContent = item.name || 'Unnamed product';
+        const brand = document.createElement('p');
+        brand.className = 'text-gray-600';
+        brand.textContent = item.brand || 'Brand not provided';
+        info.append(name, brand);
+        const badge = document.createElement('span');
+        badge.className = `grade-badge text-2xl font-bold px-3 py-1 rounded-full ${gradeColors[item.grade]}`;
+        badge.textContent = item.grade;
+        header.append(info, badge);
+        const summary = document.createElement('p');
+        summary.className = 'mt-2 text-sm text-gray-700';
+        summary.textContent = `${item.description} Score: ${item.score}.`;
+        const details = document.createElement('details');
+        details.className = 'mt-3 text-sm border-t pt-3';
+        const summaryLabel = document.createElement('summary');
+        summaryLabel.className = 'text-blue-600 cursor-pointer';
+        summaryLabel.textContent = 'Assessment details';
+        const answers = document.createElement('p');
+        answers.className = 'mt-2 text-gray-600';
+        answers.textContent = `Certifications: ${item.answers.q1}; packaging: ${item.answers.q2}; vague claims: ${item.answers.q3}; disclosure: ${item.answers.q4}; brand reputation: ${item.answers.q5}.`;
+        const date = document.createElement('p');
+        date.className = 'text-xs text-gray-400 mt-2';
+        date.textContent = `Submitted ${new Date(item.createdAt).toLocaleString()} · Anonymous browser submission`;
+        details.append(summaryLabel, answers, date);
+        card.append(header, summary, details);
+        results.append(card);
+    });
+
+    pageStatus.textContent = matches.length
+        ? `Showing ${(currentPage - 1) * PAGE_SIZE + 1}–${Math.min(currentPage * PAGE_SIZE, matches.length)} of ${matches.length}`
+        : 'No assessments';
+    $('previousPage').disabled = currentPage <= 1;
+    $('nextPage').disabled = currentPage >= pageCount;
+    $('previousPage').classList.toggle('opacity-50', currentPage <= 1);
+    $('nextPage').classList.toggle('opacity-50', currentPage >= pageCount);
+    updateStats();
+}
+
+function showTab(tabNumber) {
+    [1, 2, 3].forEach(number => {
+        $(`tab${number}`).classList.toggle('hidden-tab', number !== tabNumber);
+        $(`tab${number}Btn`).classList.toggle('active', number === tabNumber);
+    });
+}
+
+[$('tab1Btn'), $('tab2Btn'), $('tab3Btn')].forEach((button, index) => {
+    button.addEventListener('click', () => showTab(index + 1));
+});
+
+['input', 'change'].forEach(eventName => {
+    [searchInput, $('categoryFilter'), $('gradeFilter'), $('sortOrder')].forEach(control => {
+        control.addEventListener(eventName, () => {
+            currentPage = 1;
+            renderAssessments();
         });
-
-        card.innerHTML = `
-            <div class="flex justify-between items-start">
-                <div>
-                    <h3 class="font-bold text-lg">${p.name}</h3>
-                    <p class="text-gray-600">${p.brand}</p>
-                </div>
-                <span class="grade-badge text-2xl font-bold px-3 py-1 rounded-full ${gradeColor}" title="A: Excellent, B: Good, C: Average, D: Poor, F: Greenwashed">
-                    ${p.grade}
-                </span>
-            </div>
-            <p class="mt-2 text-sm text-gray-700">${p.reason}</p>
-            ${hasVagueFlag ? '<p class="mt-1 text-xs text-orange-600"><i class="fas fa-exclamation-triangle"></i> Contains vague green claims – verify!</p>' : ''}
-            <button class="mt-3 text-blue-600 hover:underline" onclick="this.nextElementSibling.classList.toggle('hidden')">
-                Details <i class="fas fa-chevron-down"></i>
-            </button>
-            <div class="hidden mt-4 text-sm border-t pt-3">
-                <p><strong>Pros:</strong> ${p.pros.join(', ')}</p>
-                <p><strong>Cons:</strong> ${p.cons.join(', ')}</p>
-                <p><strong>Sources:</strong> ${evidenceLinks}</p>
-                <p class="text-xs text-gray-400 mt-1">Last updated: ${p.lastUpdated}</p>
-            </div>
-            <div class="flex items-center justify-between mt-3 text-sm">
-                <div class="flex items-center space-x-3">
-                    <button class="vote-btn text-green-600 hover:text-green-800" data-product="${p.name}" data-vote="agree">
-                        <i class="fas fa-thumbs-up"></i> <span id="agree-${voteKey}">${votes.agree}</span>
-                    </button>
-                    <button class="vote-btn text-red-600 hover:text-red-800" data-product="${p.name}" data-vote="disagree">
-                        <i class="fas fa-thumbs-down"></i> <span id="disagree-${voteKey}">${votes.disagree}</span>
-                    </button>
-                </div>
-                <span class="text-xs text-gray-400">ID: ${p.name.substring(0,10)}...</span>
-            </div>
-        `;
-        resultsDiv.appendChild(card);
     });
-
-    // Attach vote event listeners
-    document.querySelectorAll('.vote-btn').forEach(btn => {
-        btn.addEventListener('click', handleVote);
-    });
-}
-
-// Filter products based on search and filters
-function filterProducts() {
-    const searchTerm = searchInput.value.toLowerCase();
-    const category = categoryFilter.value;
-    const grade = gradeFilter.value;
-
-    const filtered = allProducts.filter(p => {
-        const matchesSearch = p.name.toLowerCase().includes(searchTerm) || p.brand.toLowerCase().includes(searchTerm);
-        const matchesCategory = !category || p.category === category;
-        const matchesGrade = !grade || p.grade === grade;
-        return matchesSearch && matchesCategory && matchesGrade;
-    });
-    renderProducts(filtered);
-}
-
-// Handle voting
-function handleVote(e) {
-    const btn = e.currentTarget;
-    const productName = btn.dataset.product;
-    const voteType = btn.dataset.vote; // 'agree' or 'disagree'
-    const key = productName.replace(/\s+/g, '_');
-
-    if (!userVotes[key]) userVotes[key] = { agree: 0, disagree: 0 };
-    userVotes[key][voteType]++;
-
-    // Save to localStorage
-    localStorage.setItem('ecoCheck_votes', JSON.stringify(userVotes));
-
-    // Update the displayed count
-    const span = document.getElementById(`${voteType}-${key}`);
-    if (span) span.textContent = userVotes[key][voteType];
-}
-
-// ======================== GREENWASHING EXPLAINER ========================
-toggleExplainBtn.addEventListener('click', () => {
-    explainerContent.classList.toggle('hidden');
-    toggleText.textContent = explainerContent.classList.contains('hidden') ? 'Show' : 'Hide';
+});
+$('previousPage').addEventListener('click', () => {
+    currentPage--;
+    renderAssessments();
+});
+$('nextPage').addEventListener('click', () => {
+    currentPage++;
+    renderAssessments();
 });
 
-// ======================== SUGGESTION SYSTEM ========================
-suggestBtn.addEventListener('click', () => {
-    suggestionForm.classList.toggle('hidden');
-});
-
-cancelSuggestion.addEventListener('click', () => {
-    suggestionForm.classList.add('hidden');
-    clearSuggestionForm();
-});
-
-submitSuggestion.addEventListener('click', () => {
-    const name = document.getElementById('suggestName').value.trim();
-    const brand = document.getElementById('suggestBrand').value.trim();
-    const category = document.getElementById('suggestCategory').value;
-    const reason = document.getElementById('suggestReason').value.trim();
-
-    if (!name || !brand || !reason) {
-        alert('Please fill in all fields.');
+$('checkerForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const answers = Object.fromEntries(Object.keys(weights).map(key => [key, formData.get(key)]));
+    if (Object.values(answers).some(value => !value)) {
+        showNotice('Please answer all five questions to get a result.', true);
         return;
     }
 
-    const suggestion = {
-        name,
-        brand,
-        category,
-        reason,
-        date: new Date().toISOString().split('T')[0]
+    const result = scoreAnswers(answers);
+    latestAssessment = {
+        id: crypto.randomUUID(),
+        name: $('checkerProductName').value.trim(),
+        brand: $('checkerBrand').value.trim(),
+        category: $('checkerCategory').value,
+        answers,
+        ...result,
+        createdAt: new Date().toISOString()
     };
-    pendingSuggestions.push(suggestion);
-    localStorage.setItem('ecoCheck_suggestions', JSON.stringify(pendingSuggestions));
-
-    clearSuggestionForm();
-    suggestionForm.classList.add('hidden');
-    renderPendingSuggestions();
+    $('checkerProductNameResult').textContent = latestAssessment.name || 'Unnamed product';
+    $('checkerGrade').textContent = result.grade;
+    $('checkerGrade').className = `grade-badge font-bold px-6 py-2 rounded-full ${gradeColors[result.grade]}`;
+    $('checkerExplanation').textContent = `${result.description} EcoCheck score: ${result.score} (range −5 to 8). This is a checklist-based estimate, not independent product verification.`;
+    $('checkerAdvice').textContent = advice[result.grade];
+    $('checkerForm').classList.add('hidden');
+    $('checkerResult').classList.remove('hidden');
+    showNotice('Assessment complete. Your answers were processed in this browser.');
 });
 
-function clearSuggestionForm() {
-    document.getElementById('suggestName').value = '';
-    document.getElementById('suggestBrand').value = '';
-    document.getElementById('suggestCategory').value = 'Cleaning';
-    document.getElementById('suggestReason').value = '';
-}
-
-function renderPendingSuggestions() {
-    if (pendingSuggestions.length === 0) {
-        pendingDiv.innerHTML = '';
-        return;
+$('saveAssessment').addEventListener('click', () => {
+    if (!latestAssessment) return;
+    try {
+        assessments = [latestAssessment, ...assessments];
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(assessments));
+        currentPage = 1;
+        renderAssessments();
+        showNotice('Assessment saved to this browser and added to the product database. It is not shared with other users.');
+        $('saveAssessment').disabled = true;
+    } catch (error) {
+        assessments = assessments.filter(item => item.id !== latestAssessment.id);
+        console.error('Could not save EcoCheck assessment.', error);
+        showNotice('Could not save the assessment in this browser. Check available storage and try again.', true);
     }
-    let html = '<div class="bg-yellow-50 p-3 rounded border mt-2"><h4 class="font-bold text-sm">Pending suggestions (stored locally)</h4><ul class="list-disc ml-5 text-sm">';
-    pendingSuggestions.forEach(s => {
-        html += `<li><strong>${s.name}</strong> (${s.brand}) – ${s.reason} <span class="text-gray-400">(${s.date})</span></li>`;
-    });
-    html += '</ul></div>';
-    pendingDiv.innerHTML = html;
+});
+
+$('newCheck').addEventListener('click', () => {
+    $('checkerForm').reset();
+    $('checkerForm').classList.remove('hidden');
+    $('checkerResult').classList.add('hidden');
+    $('saveAssessment').disabled = false;
+    latestAssessment = null;
+});
+
+$('exportAssessments').addEventListener('click', () => {
+    const file = new Blob([JSON.stringify(assessments, null, 2)], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'ecocheck-assessments.json';
+    link.click();
+    URL.revokeObjectURL(link.href);
+});
+
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !$('checkerResult').classList.contains('hidden')) {
+        $('newCheck').click();
+    }
+});
+
+renderAssessments();
+if (!localStorage.getItem(STORAGE_KEY)) {
+    showNotice('This database starts empty. Assessments are saved only in this browser until a shared backend is connected.');
 }
-
-// ======================== INITIALIZATION ========================
-// Update stats
-updateStats(allProducts);
-
-// Initial render
-renderProducts(allProducts);
-
-// Event listeners for filters
-searchInput.addEventListener('input', filterProducts);
-categoryFilter.addEventListener('change', filterProducts);
-gradeFilter.addEventListener('change', filterProducts);
-
-// Render any pending suggestions on load
-renderPendingSuggestions();
-
-// Set global last updated (max from data)
-const lastUpdated = allProducts.map(p => p.lastUpdated).sort().reverse()[0];
-if (lastUpdated) document.getElementById('globalLastUpdated').textContent = lastUpdated;
